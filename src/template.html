@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foto ke PDF (Offline + OCR)</title>
+<!--
+  Foto ke PDF: semua proses berjalan lokal di browser, tanpa internet.
+  OCR memakai Tesseract.js (Apache License 2.0) + data bahasa tessdata (Apache License 2.0),
+  ditanam langsung di dalam file ini.
+-->
+<style>
+  :root{
+    --bg:#f6f5f2; --card:#fff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e3e1dc;
+    --accent:#2f5d50; --accent-ink:#fff; --danger:#b3402f;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#161615; --card:#21211f; --ink:#eeede9; --muted:#9a9893; --line:#33322f; --accent:#7fb8a4; --accent-ink:#10201b; --danger:#e07a68; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:28px 20px 8px;max-width:1100px;margin:0 auto}
+  h1{margin:0;font-size:24px;letter-spacing:-.01em}
+  header p{margin:4px 0 0;color:var(--muted)}
+  main{max-width:1100px;margin:0 auto;padding:12px 20px 40px;display:grid;grid-template-columns:1fr 300px;gap:20px}
+  @media (max-width:820px){ main{grid-template-columns:1fr} }
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  #drop{border:2px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--muted);cursor:pointer;transition:.15s}
+  #drop.over{border-color:var(--accent);color:var(--ink);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+  #drop strong{color:var(--ink)}
+  #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px;margin-top:16px}
+  .item{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;cursor:grab;position:relative}
+  .item.dragging{opacity:.4}
+  .item.target{outline:2px solid var(--accent)}
+  .thumb{aspect-ratio:3/4;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:6px;background:var(--card)}
+  .thumb img{max-width:100%;max-height:100%;transition:transform .2s;pointer-events:none}
+  .num{position:absolute;top:12px;left:12px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px}
+  .name{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:6px 2px 4px}
+  .tools{display:flex;gap:4px}
+  .tools button{flex:1;padding:4px 0;font-size:14px}
+  button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 12px;cursor:pointer}
+  button:hover{border-color:var(--muted)}
+  button.del:hover{color:var(--danger);border-color:var(--danger)}
+  button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600;width:100%;padding:12px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  label{display:block;font-size:13px;color:var(--muted);margin:14px 0 4px}
+  label:first-child{margin-top:0}
+  label.check{display:flex;gap:8px;align-items:flex-start;color:var(--ink);font-size:14px;cursor:pointer}
+  label.check input{margin-top:3px}
+  label.check small{display:block;color:var(--muted);font-size:12px}
+  select,input[type=text]{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+  input[type=range]{width:100%}
+  .row{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+  .actions{display:flex;gap:8px;margin-top:12px}
+  .actions button{flex:1;font-size:13px}
+  hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+  #status{font-size:13px;color:var(--muted);margin-top:10px;min-height:20px}
+  #bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:8px;display:none}
+  #bar div{height:100%;width:0;background:var(--accent);transition:width .2s}
+  .empty{color:var(--muted);text-align:center;padding:20px 0 4px;font-size:14px}
+  aside{position:sticky;top:12px;align-self:start}
+  #textOut{display:none;margin-top:20px}
+  #textOut h2{font-size:16px;margin:0 0 8px}
+  #textOut textarea{width:100%;min-height:220px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);resize:vertical}
+  #textOut .actions{justify-content:flex-start}
+  #textOut .actions button{flex:0 0 auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>Foto ke PDF</h1>
+  <p>Semua proses terjadi di perangkat ini. Tanpa internet, foto nggak di-upload ke mana pun.</p>
+</header>
+
+<main>
+  <section>
+    <div class="panel">
+      <div id="drop">
+        <strong>Klik buat pilih foto</strong> atau seret foto ke sini<br>
+        <small>JPG, PNG, WEBP, GIF, BMP</small>
+        <input id="file" type="file" accept="image/*" multiple hidden>
+      </div>
+      <div id="grid"></div>
+      <div id="empty" class="empty">Belum ada foto.</div>
+    </div>
+
+    <div id="textOut" class="panel">
+      <h2>Teks hasil OCR</h2>
+      <textarea id="ocrText" spellcheck="false"></textarea>
+      <div class="actions">
+        <button id="copyText" type="button">Copy teks</button>
+        <button id="saveText" type="button">Simpan .txt</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <label for="size">Ukuran kertas</label>
+    <select id="size">
+      <option value="a4">A4</option>
+      <option value="letter">Letter</option>
+      <option value="f4">F4 / Folio</option>
+      <option value="fit">Ikuti ukuran foto</option>
+    </select>
+
+    <label for="orient">Orientasi</label>
+    <select id="orient">
+      <option value="auto">Otomatis (ikut foto)</option>
+      <option value="portrait">Portrait</option>
+      <option value="landscape">Landscape</option>
+    </select>
+
+    <label for="margin">Margin</label>
+    <select id="margin">
+      <option value="0">Tanpa margin</option>
+      <option value="20" selected>Kecil (7 mm)</option>
+      <option value="40">Sedang (14 mm)</option>
+      <option value="60">Besar (21 mm)</option>
+    </select>
+
+    <label for="quality">Kualitas / kompresi</label>
+    <input id="quality" type="range" min="0.4" max="0.95" step="0.05" value="0.8">
+    <div class="row"><span>File kecil</span><span id="qv">80%</span><span>Kualitas tinggi</span></div>
+
+    <label for="maxdim">Resolusi maksimum</label>
+    <select id="maxdim">
+      <option value="1600">1600 px (hemat)</option>
+      <option value="2400" selected>2400 px (standar)</option>
+      <option value="3500">3500 px (tajam)</option>
+      <option value="0">Asli</option>
+    </select>
+
+    <hr>
+    <label class="check"><input id="ocr" type="checkbox">
+      <span>Aktifkan OCR<small>Teks di PDF bisa dicari &amp; di-copy. Proses jadi lebih lama.</small></span>
+    </label>
+    <label for="lang">Bahasa teks</label>
+    <select id="lang">
+      <option value="ind+eng" selected>Indonesia + Inggris</option>
+      <option value="ind">Indonesia</option>
+      <option value="eng">Inggris</option>
+    </select>
+    <hr>
+
+    <label for="fname">Nama file</label>
+    <input id="fname" type="text" value="dokumen">
+
+    <div class="actions">
+      <button id="sortName" type="button">Urut nama</button>
+      <button id="clear" type="button" class="del">Hapus semua</button>
+    </div>
+
+    <div style="margin-top:16px"><button id="make" class="primary" disabled>Buat PDF</button></div>
+    <div id="bar"><div></div></div>
+    <div id="status"></div>
+  </aside>
+</main>
+
+<!-- Tesseract.js dan data bahasanya, ditanam supaya bisa jalan offline -->
+<!--TESS_EMBED-->
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const grid = $('#grid'), drop = $('#drop'), fileInput = $('#file'), statusEl = $('#status');
+  let items = [];      // {id, file, url, rot}
+  let nextId = 1, dragId = null;
+
+  // Ukuran kertas dalam point (1 pt = 1/72 inch)
+  const SIZES = { a4:[595.28,841.89], letter:[612,792], f4:[609.45,935.43] };
+
+  // ---------- Input foto ----------
+  drop.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', e => { addFiles(e.target.files); fileInput.value=''; });
+  ['dragenter','dragover'].forEach(ev => document.addEventListener(ev, e => {
+    if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); drop.classList.add('over'); }
+  }));
+  ['dragleave','drop'].forEach(ev => document.addEventListener(ev, e => {
+    if (ev==='dragleave' && e.relatedTarget) return;
+    drop.classList.remove('over');
+  }));
+  document.addEventListener('drop', e => {
+    if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); }
+  });
+
+  function addFiles(list){
+    const imgs = [...list].filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name));
+    imgs.forEach(f => items.push({ id: nextId++, file: f, url: URL.createObjectURL(f), rot: 0 }));
+    if (list.length && !imgs.length) setStatus('File yang dipilih bukan foto.');
+    render();
+  }
+
+  // ---------- Tampilan ----------
+  function render(){
+    grid.innerHTML = '';
+    items.forEach((it, i) => {
+      const el = document.createElement('div');
+      el.className = 'item'; el.draggable = true; el.dataset.id = it.id;
+      el.innerHTML = `
+        <span class="num">${i+1}</span>
+        <div class="thumb"><img src="${it.url}" style="transform:rotate(${it.rot}deg)${it.rot%180?' scale(.75)':''}"></div>
+        <div class="name" title="${escapeHtml(it.file.name)}">${escapeHtml(it.file.name)}</div>
+        <div class="tools">
+          <button data-a="left" title="Geser ke kiri">◀</button>
+          <button data-a="rot" title="Putar 90°">⟳</button>
+          <button data-a="right" title="Geser ke kanan">▶</button>
+          <button data-a="del" class="del" title="Hapus">✕</button>
+        </div>`;
+      grid.appendChild(el);
+    });
+    $('#empty').style.display = items.length ? 'none' : 'block';
+    $('#make').disabled = !items.length || busy;
+    if (!busy) setStatus(items.length ? `${items.length} foto siap. Seret kartu buat ubah urutan.` : '');
+  }
+
+  grid.addEventListener('click', e => {
+    const btn = e.target.closest('button'); if (!btn || busy) return;
+    const id = +btn.closest('.item').dataset.id;
+    const i = items.findIndex(x => x.id === id);
+    const a = btn.dataset.a;
+    if (a === 'rot') items[i].rot = (items[i].rot + 90) % 360;
+    if (a === 'del') { URL.revokeObjectURL(items[i].url); items.splice(i,1); }
+    if (a === 'left' && i > 0) [items[i-1], items[i]] = [items[i], items[i-1]];
+    if (a === 'right' && i < items.length-1) [items[i+1], items[i]] = [items[i], items[i+1]];
+    render();
+  });
+
+  // Drag & drop untuk ubah urutan
+  grid.addEventListener('dragstart', e => {
+    const el = e.target.closest('.item'); if (!el || busy) return;
+    dragId = +el.dataset.id; el.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(dragId));
+  });
+  grid.addEventListener('dragover', e => {
+    if (dragId === null) return;
+    e.preventDefault();
+    grid.querySelectorAll('.target').forEach(n => n.classList.remove('target'));
+    const el = e.target.closest('.item'); if (el && +el.dataset.id !== dragId) el.classList.add('target');
+  });
+  grid.addEventListener('drop', e => {
+    if (dragId === null) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = e.target.closest('.item');
+    if (el) {
+      const from = items.findIndex(x => x.id === dragId);
+      const to = items.findIndex(x => x.id === +el.dataset.id);
+      const [m] = items.splice(from, 1); items.splice(to, 0, m);
+    }
+    dragId = null; render();
+  });
+  grid.addEventListener('dragend', () => { dragId = null; render(); });
+
+  $('#sortName').onclick = () => {
+    if (busy) return;
+    items.sort((a,b) => a.file.name.localeCompare(b.file.name, undefined, {numeric:true}));
+    render();
+  };
+  $('#clear').onclick = () => { if (busy) return; items.forEach(it => URL.revokeObjectURL(it.url)); items = []; render(); };
+  $('#quality').oninput = e => $('#qv').textContent = Math.round(e.target.value*100) + '%';
+
+  // ---------- OCR (Tesseract.js, offline) ----------
+  let ocrWorker = null, ocrLang = null, ocrProgress = () => {};
+
+  function buildWorkerUrl(langs){
+    // Satu worker berisi: data bahasa + mesin OCR (WASM) + skrip worker Tesseract.js.
+    // fetch() di dalam worker dibelokkan ke data bahasa yang ditanam, jadi nggak ada akses jaringan.
+    const parts = langs.map(l => `"${l}":"${document.getElementById('tess-lang-' + l).textContent.trim()}"`);
+    const shim = `(function(){var L={${parts.join(',')}};var of=self.fetch;` +
+      `self.fetch=function(u){var m=String(u).match(/^https:\\/\\/offline\\.lang\\/(\\w+)\\.traineddata/);` +
+      `if(m&&L[m[1]]){var s=atob(L[m[1]]),b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i);` +
+      `return Promise.resolve(new Response(b));}` +
+      `if(m)return Promise.reject(new Error('Data bahasa '+m[1]+' tidak tersedia'));return of.apply(self,arguments);};})();\n`;
+    const blob = new Blob([shim, $('#tess-core').textContent, '\n', $('#tess-worker').textContent],
+                          { type: 'application/javascript' });
+    return URL.createObjectURL(blob);
+  }
+
+  async function getOcrWorker(lang){
+    if (ocrWorker && ocrLang === lang) return ocrWorker;
+    if (ocrWorker) { await ocrWorker.terminate(); ocrWorker = null; }
+    if (typeof Tesseract === 'undefined') throw new Error('Mesin OCR tidak ditemukan di file ini.');
+    const workerPath = buildWorkerUrl(lang.split('+'));
+    try {
+      ocrWorker = await Tesseract.createWorker(lang, 1, {
+        workerPath, workerBlobURL: false,
+        corePath: 'embedded.js',            // tidak dipakai: mesin sudah ada di dalam worker
+        langPath: 'https://offline.lang',   // dibelokkan ke data yang ditanam
+        cacheMethod: 'none', gzip: true,
+        logger: m => ocrProgress(m),
+      });
+    } finally { URL.revokeObjectURL(workerPath); }
+    ocrLang = lang;
+    return ocrWorker;
+  }
+
+  async function runOcr(worker, jpeg){
+    const { data } = await worker.recognize(new Blob([jpeg], { type: 'image/jpeg' }), {}, { text: true, blocks: true });
+    const lines = [];
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) lines.push(l);
+    return { text: (data.text || '').trim(), lines };
+  }
+
+  // ---------- Pembuatan PDF ----------
+  let busy = false;
+  $('#make').onclick = async () => {
+    const btn = $('#make'); busy = true; btn.disabled = true;
+    const quality = +$('#quality').value, maxDim = +$('#maxdim').value;
+    const sizeKey = $('#size').value, orient = $('#orient').value, margin = +$('#margin').value;
+    const useOcr = $('#ocr').checked, lang = $('#lang').value;
+    const texts = [];
+    try {
+      let worker = null;
+      if (useOcr) {
+        setStatus('Menyiapkan mesin OCR… (pertama kali agak lama)'); setBar(0);
+        ocrProgress = m => { if (m.status && /load|init/.test(m.status)) setBar((m.progress||0) * 100); };
+        worker = await getOcrWorker(lang);
+      }
+      const pages = [];
+      for (let i = 0; i < items.length; i++) {
+        setStatus(`Memproses foto ${i+1} dari ${items.length}…`);
+        setBar(i / items.length * 100);
+        const { jpeg, w, h } = await toJpeg(items[i], quality, maxDim);
+        let pw, ph, m = margin;
+        if (sizeKey === 'fit') {
+          const k = Math.min(1, 1190 / Math.max(w*0.75, h*0.75));
+          pw = w*0.75*k + 2*m; ph = h*0.75*k + 2*m;
+        } else {
+          [pw, ph] = SIZES[sizeKey];
+          const wantLandscape = orient === 'landscape' || (orient === 'auto' && w > h);
+          if (wantLandscape) [pw, ph] = [ph, pw];
+        }
+        const s = Math.min((pw - 2*m) / w, (ph - 2*m) / h);
+        const dw = w*s, dh = h*s;
+        const page = { jpeg, w, h, pw, ph, dw, dh, x:(pw-dw)/2, y:(ph-dh)/2, lines: [] };
+        if (worker) {
+          ocrProgress = msg => {
+            if (msg.status === 'recognizing text') {
+              setStatus(`OCR halaman ${i+1} dari ${items.length}… ${Math.round((msg.progress||0)*100)}%`);
+              setBar((i + (msg.progress||0)) / items.length * 100);
+            }
+          };
+          const r = await runOcr(worker, jpeg);
+          page.lines = r.lines;
+          texts.push(`--- Halaman ${i+1} ---\n${r.text}`);
+        }
+        pages.push(page);
+      }
+      setStatus('Menyusun PDF…'); setBar(100);
+      const blob = buildPdf(pages);
+      const name = baseName() + '.pdf';
+      download(blob, name);
+      setStatus(`Selesai: ${name} (${pages.length} halaman, ${fmtSize(blob.size)})${useOcr ? ', teks bisa dicari' : ''}.`);
+      if (useOcr) { $('#ocrText').value = texts.join('\n\n'); $('#textOut').style.display = 'block'; }
+    } catch (err) {
+      console.error(err);
+      setStatus('Gagal: ' + (err && err.message || err));
+    } finally {
+      busy = false; btn.disabled = !items.length; setBar(-1);
+    }
+  };
+
+  $('#copyText').onclick = async () => {
+    const t = $('#ocrText');
+    try { await navigator.clipboard.writeText(t.value); }
+    catch { t.select(); document.execCommand('copy'); }
+    $('#copyText').textContent = 'Tersalin ✓'; setTimeout(() => $('#copyText').textContent = 'Copy teks', 1500);
+  };
+  $('#saveText').onclick = () => download(new Blob([$('#ocrText').value], { type:'text/plain;charset=utf-8' }), baseName() + '.txt');
+
+  function loadImage(url){
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => rej(new Error('Foto nggak bisa dibaca browser (format HEIC belum didukung kebanyakan browser).'));
+      img.src = url;
+    });
+  }
+
+  // Gambar ulang ke canvas (rotasi + resize + latar putih), lalu encode jadi JPEG
+  async function toJpeg(it, quality, maxDim){
+    const img = await loadImage(it.url);
+    let w = img.naturalWidth, h = img.naturalHeight;
+    if (maxDim && Math.max(w,h) > maxDim) { const k = maxDim / Math.max(w,h); w = Math.round(w*k); h = Math.round(h*k); }
+    const swap = it.rot % 180 !== 0;
+    const c = document.createElement('canvas');
+    c.width = swap ? h : w; c.height = swap ? w : h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height);
+    ctx.translate(c.width/2, c.height/2);
+    ctx.rotate(it.rot * Math.PI/180);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, -w/2, -h/2, w, h);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', quality));
+    const jpeg = new Uint8Array(await blob.arrayBuffer());
+    const out = { jpeg, w: c.width, h: c.height };
+    c.width = c.height = 0; // bebaskan memori
+    return out;
+  }
+
+  // Lebar karakter Helvetica (per 1000 unit), untuk karakter 32..126
+  const HELV = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+  const WINANSI = { '‘':145, '’':146, '“':147, '”':148, '•':149, '–':150, '—':151, '€':128, '…':133 };
+
+  // Ubah teks jadi string PDF (WinAnsi) + total lebarnya dalam unit font
+  function pdfText(str){
+    let out = '', width = 0;
+    for (const ch of str) {
+      let code = ch.codePointAt(0);
+      if (WINANSI[ch]) code = WINANSI[ch];
+      else if (code > 255 || (code > 126 && code < 160)) {
+        const base = ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
+        code = base.length === 1 && base.charCodeAt(0) < 127 ? base.charCodeAt(0) : 63; // '?'
+      }
+      if (code < 32) continue;
+      width += (code >= 32 && code <= 126) ? HELV[code-32] : 556;
+      if (code === 40 || code === 41 || code === 92) out += '\\' + String.fromCharCode(code);
+      else if (code > 126) out += '\\' + code.toString(8).padStart(3,'0');
+      else out += String.fromCharCode(code);
+    }
+    return { out, width: width / 1000 };
+  }
+
+  // Lapisan teks tak terlihat (render mode 3) yang menempel tepat di atas kata-kata pada foto
+  function textLayer(p, n){
+    if (!p.lines.length) return '';
+    const s = p.dw / p.w;
+    const X = px => p.x + px*s, Y = py => p.y + (p.h - py)*s;
+    let cmds = 'BT 3 Tr /F1 1 Tf\n';
+    for (const line of p.lines) {
+      const words = (line.words || []).filter(w => w.text && w.text.trim());
+      if (!words.length) continue;
+      const lb = line.bbox, bl = line.baseline;
+      const baseAt = x => {
+        if (bl && bl.x1 !== bl.x0) return bl.y0 + (bl.y1 - bl.y0) * (x - bl.x0) / (bl.x1 - bl.x0);
+        if (bl) return bl.y0;
+        return lb.y1 - (lb.y1 - lb.y0) * 0.2;
+      };
+      words.forEach((w, k) => {
+        const b = w.bbox;
+        const by = baseAt((b.x0 + b.x1) / 2);
+        const fs = Math.max(1, (by - lb.y0) * s / 0.72);
+        const t = pdfText(w.text.trim() + (k < words.length - 1 ? ' ' : ''));
+        const tw = pdfText(w.text.trim()).width;
+        const sx = tw > 0 ? Math.max(0.1, (b.x1 - b.x0) * s / tw) : fs;
+        cmds += `${n(sx)} 0 0 ${n(fs)} ${n(X(b.x0))} ${n(Y(by))} Tm (${t.out}) Tj\n`;
+      });
+    }
+    return cmds + 'ET\n';
+  }
+
+  // Penulis PDF minimal: satu gambar JPEG (DCTDecode) per halaman + lapisan teks opsional
+  function buildPdf(pages){
+    const enc = new TextEncoder(), chunks = [], offsets = [];
+    let off = 0;
+    const push = d => { if (typeof d === 'string') d = enc.encode(d); chunks.push(d); off += d.length; };
+    const n = v => (Math.round(v*100)/100).toString();
+    const begin = id => { offsets[id] = off; push(`${id} 0 obj\n`); };
+    const end = () => push('\nendobj\n');
+
+    push('%PDF-1.4\n%âãÏÓ\n');
+    const total = 3 + pages.length*3;
+    const pageIds = pages.map((_, i) => 6 + i*3);
+
+    begin(1); push('<< /Type /Catalog /Pages 2 0 R >>'); end();
+    begin(2); push(`<< /Type /Pages /Kids [${pageIds.map(id => id+' 0 R').join(' ')}] /Count ${pages.length} >>`); end();
+    begin(3); push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'); end();
+
+    pages.forEach((p, i) => {
+      const imgId = 4 + i*3, cId = 5 + i*3, pId = 6 + i*3;
+      begin(imgId);
+      push(`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`);
+      push(p.jpeg); push('\nendstream'); end();
+
+      const content = enc.encode(`q ${n(p.dw)} 0 0 ${n(p.dh)} ${n(p.x)} ${n(p.y)} cm /Im0 Do Q\n` + textLayer(p, n));
+      begin(cId); push(`<< /Length ${content.length} >>\nstream\n`); push(content); push('\nendstream'); end();
+
+      begin(pId);
+      push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(p.pw)} ${n(p.ph)}] /Resources << /XObject << /Im0 ${imgId} 0 R >> /Font << /F1 3 0 R >> >> /Contents ${cId} 0 R >>`);
+      end();
+    });
+
+    const xref = off;
+    let x = `xref\n0 ${total+1}\n0000000000 65535 f \n`;
+    for (let id = 1; id <= total; id++) x += String(offsets[id]).padStart(10,'0') + ' 00000 n \n';
+    push(x);
+    push(`trailer\n<< /Size ${total+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(chunks, { type: 'application/pdf' });
+  }
+
+  function download(blob, name){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  function baseName(){ return ($('#fname').value.trim() || 'dokumen').replace(/[\\/:*?"<>|]/g,'_'); }
+  function setStatus(t){ statusEl.textContent = t; }
+  function setBar(pct){
+    const bar = $('#bar');
+    if (pct < 0) { bar.style.display = 'none'; return; }
+    bar.style.display = 'block'; bar.firstElementChild.style.width = Math.min(100, pct) + '%';
+  }
+  function fmtSize(b){ return b > 1048576 ? (b/1048576).toFixed(1)+' MB' : Math.round(b/1024)+' KB'; }
+  function escapeHtml(s){ return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+  // Expose untuk pengujian
+  window.__fotoPdf = { buildPdf };
+  render();
+})();
+</script>
+</body>
+</html>

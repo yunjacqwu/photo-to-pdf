@@ -1,0 +1,10 @@
+{
+  "name": "foto-ke-pdf",
+  "private": true,
+  "scripts": { "build": "python3 build.py" },
+  "dependencies": {
+    "tesseract.js": "7.0.0",
+    "@tesseract.js-data/ind": "*",
+    "@tesseract.js-data/eng": "*"
+  }
+}
